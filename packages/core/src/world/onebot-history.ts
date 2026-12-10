@@ -17,6 +17,7 @@ interface Target {
     floor: number;
     generation: number;
     task?: Promise<BackfillResult>;
+    failedAttempts?: Map<string, number>;
 }
 
 export interface BackfillResult {
@@ -34,6 +35,21 @@ const REQUEST_TIMEOUT_MS = 5000;
 export const ONEBOT_BACKFILL_TIMEOUT_MS = 20000;
 const MAX_TARGETS = 256;
 const BACKGROUND_TARGETS_PER_TICK = 4;
+const MAX_PERIODIC_FAILURE_ATTEMPTS = 3;
+const MAX_TRACKED_FAILURES = 256;
+
+function recordTargetFailure(target: Target, id: string): number {
+    const map = (target.failedAttempts ??= new Map());
+    const attempts = (map.get(id) ?? 0) + 1;
+    if (map.has(id)) map.delete(id);
+    map.set(id, attempts);
+    while (map.size > MAX_TRACKED_FAILURES) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+    }
+    return attempts;
+}
 
 function belongsToTarget(row: NativeMessage, session: Session, channelId: string): boolean {
     if (!row || !numericId(row.message_id) || !numericId(row.sender?.user_id) || !Number.isSafeInteger(row.time)) return false;
@@ -164,6 +180,7 @@ export class OneBotHistoryBackfill {
         if (target.generation !== generation) {
             target.generation = generation;
             target.floor = (Math.floor(Date.now() / 1000) + 1) * 1000;
+            target.failedAttempts?.clear();
         }
         const assertCurrent = () => {
             signal?.throwIfAborted();
@@ -247,6 +264,10 @@ export class OneBotHistoryBackfill {
                 result.skipped++;
                 continue;
             }
+            if (source === "onebot-periodic" && (target.failedAttempts?.get(id) ?? 0) >= MAX_PERIODIC_FAILURE_ATTEMPTS) {
+                result.skipped++;
+                continue;
+            }
             try {
                 // Strip the detached quote before invoking the adapter decoder;
                 // its reply lookup fetches another message and can recurse.
@@ -256,22 +277,27 @@ export class OneBotHistoryBackfill {
                     ...row,
                     message: chain.map((part) => ({ type: part.type, data: part.type === "text" ? { text: part.attrs.content } : part.attrs })),
                 });
+                const elements = Array.isArray(message.elements) ? message.elements : [];
+                const rawContent = message.content ?? elements.join("");
+                // Koishi's Session derives `.content` and `.stripped` from `message.elements`;
+                // passing only `content` leaves both undefined at runtime.
                 const event = session.bot.session({
                     type: "message",
                     channel: session.event.channel ? { ...session.event.channel } : undefined,
                     guild: session.event.guild ? { ...session.event.guild } : undefined,
                     user: { id: String(row.sender.user_id), name: row.sender.nickname },
-                    message: { id, content: message.content },
+                    message: { id, content: rawContent, elements },
                     timestamp: row.time * 1000,
                 });
-                const content = await normalizeOneBotMessageContent(event);
+                const content = await normalizeOneBotMessageContent(event, event.content ?? rawContent);
                 // Configuration command inputs are intentionally excluded by
                 // live capture too. Never reintroduce their arguments.
-                const text = event.stripped.content;
+                const text = event.stripped?.content ?? content;
                 const argv = Argv.parse(text);
                 argv.session = event;
-                const name = this.ctx.$commander.inferCommand(argv)?.name;
+                const name = typeof event.stripped?.content === "string" ? this.ctx.$commander.inferCommand(argv)?.name : undefined;
                 if (name === "conf" || name?.startsWith("conf.") || /(?:^|\s)[!/＃#.]*(?:yib\.)?conf(?:[.\s]|$)/i.test(text)) {
+                    target.failedAttempts?.delete(id);
                     result.skipped++;
                     continue;
                 }
@@ -291,15 +317,20 @@ export class OneBotHistoryBackfill {
                     { backfilled: true, signal },
                 );
                 if (outcome === "stored") {
+                    target.failedAttempts?.delete(id);
                     result.stored++;
                     result.messageIds.push(id);
                     seen.add(id);
-                } else if (outcome === "duplicate") result.skipped++;
-                else result.failed++;
+                } else if (outcome === "duplicate") {
+                    target.failedAttempts?.delete(id);
+                    result.skipped++;
+                } else result.failed++;
             } catch (error) {
                 assertCurrent();
                 result.failed++;
-                this.logger.debug(`OneBot 历史消息补录失败 · ${channelId} · 消息 ${id} · ${error.name ?? "未知错误"}`);
+                const attempts = recordTargetFailure(target, id);
+                const detail = error instanceof Error ? `${error.name}${error.message ? `: ${error.message.slice(0, 120)}` : ""}` : "未知错误";
+                this.logger.debug(`OneBot 历史消息补录失败 · ${channelId} · 消息 ${id} · 第 ${attempts} 次 · ${detail}`);
             }
         }
         return result;

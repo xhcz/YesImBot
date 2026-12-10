@@ -174,3 +174,50 @@ it("excludes the ambiguous second for a group first observed after a reset", asy
     expect(await f.manager.refresh(session)).toMatchObject({ stored: 1, skipped: 1, messageIds: ["2"] });
     f.manager.stop();
 });
+
+it("populates message.elements so Koishi-style sessions derive content and stripped.content without throwing", async () => {
+    const f = setup();
+    f.session.bot.session = ({ message }: any) => {
+        const elements = Array.isArray(message?.elements) ? message.elements : undefined;
+        const derivedContent = elements ? elements.join("") : undefined;
+        return {
+            platform: "onebot",
+            content: derivedContent,
+            elements,
+            stripped: elements ? { content: derivedContent, appel: false } : {},
+        };
+    };
+    f.get.mockResolvedValueOnce({
+        messages: [message(41, "normal text"), message(42, "conf.set providers[0].apiKey secret")],
+    });
+    const result = await f.manager.refresh(f.session);
+    expect(result).toMatchObject({ fetched: 2, stored: 1, skipped: 1, failed: 0, messageIds: ["41"] });
+    expect(f.snapshot.get("41")?.content).toBe("normal text");
+    expect(f.snapshot.has("42")).toBe(false);
+    f.manager.stop();
+});
+
+it("backs off repeatedly failing messages during periodic ticks while still allowing explicit refresh retries", async () => {
+    const f = setup();
+    let shouldFail = true;
+    const originalSession = f.session.bot.session;
+    f.session.bot.session = (payload: any) => {
+        if (shouldFail && payload?.message?.id === "88") throw new TypeError("simulated decode failure");
+        return originalSession(payload);
+    };
+    const debugSpy = vi.fn<() => void>();
+    (f.manager as any).logger.debug = debugSpy;
+    f.get.mockResolvedValue({ messages: [message(88, "flaky")] });
+
+    for (let i = 0; i < 5; i++) {
+        await f.tick();
+    }
+    // Stops retrying in periodic ticks after 3 failures instead of spamming every minute.
+    expect(debugSpy).toHaveBeenCalledTimes(3);
+
+    shouldFail = false;
+    f.get.mockResolvedValueOnce(message(88, "flaky"));
+    const manual = await f.manager.refresh(f.session, "88");
+    expect(manual).toMatchObject({ stored: 1, failed: 0, messageIds: ["88"] });
+    f.manager.stop();
+});

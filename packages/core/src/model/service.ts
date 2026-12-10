@@ -411,6 +411,11 @@ export class ModelService extends YesImBotService<Config> {
         this.logger.warn(`[切换器] ⚠ 无效的任务或模型组名称 | 名称: ${String(name)}`);
         return undefined;
     }
+
+    public override async stop(): Promise<void> {
+        const instances = [...this.providerInstances.values()];
+        await Promise.allSettled(instances.map((instance) => instance.dispose()));
+    }
 }
 
 // --- 新增: 请求执行器 (RequestExecutor) ---

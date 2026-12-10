@@ -1,5 +1,5 @@
 import { Context, Logger } from "koishi";
-import { ProxyAgent, fetch as ufetch } from "undici";
+import { Agent, type Dispatcher, ProxyAgent, fetch as ufetch } from "undici";
 
 import type { LoggerService } from "../logger";
 import { isNotEmpty } from "../shared/utils";
@@ -14,9 +14,37 @@ import { IProviderClient } from "./factories";
 import { createNativeFetch } from "./native-fetch";
 import type { UsageOwner } from "./usage-owner";
 
+const DEFAULT_UNDICI_TIMEOUT_MS = 300_000;
+const UNDICI_TIMEOUT_MARGIN_MS = 30_000;
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * Compute undici headers/body timeouts so configured firstTokenTimeout/totalTimeout > 300s
+ * are not prematurely aborted by undici's default 300s transport cap.
+ */
+export function resolveProviderTransportTimeoutMs(config: ProviderConfig): number {
+    let maxConfiguredSeconds = 0;
+    for (const model of config.models ?? []) {
+        const firstToken = model.timeoutPolicy?.firstTokenTimeout;
+        const total = model.timeoutPolicy?.totalTimeout;
+        if (typeof firstToken === "number" && Number.isFinite(firstToken) && firstToken > maxConfiguredSeconds) {
+            maxConfiguredSeconds = firstToken;
+        }
+        if (typeof total === "number" && Number.isFinite(total) && total > maxConfiguredSeconds) {
+            maxConfiguredSeconds = total;
+        }
+    }
+    if (maxConfiguredSeconds <= 0) return DEFAULT_UNDICI_TIMEOUT_MS;
+    const neededMs = Math.ceil(maxConfiguredSeconds * 1000) + UNDICI_TIMEOUT_MARGIN_MS;
+    if (!Number.isFinite(neededMs) || neededMs > MAX_TIMER_MS) return 0;
+    return Math.max(DEFAULT_UNDICI_TIMEOUT_MS, neededMs);
+}
+
 export class ProviderInstance {
     public readonly name: string;
     private readonly fetch: typeof globalThis.fetch;
+    private readonly transportTimeoutMs: number;
+    private dispatcher?: Dispatcher;
     private logger: Logger;
     private contextMetadataCache?: {
         expiresAt: number;
@@ -33,20 +61,38 @@ export class ProviderInstance {
     ) {
         this.name = config.name;
         this.logger = logging.getLogger(`[提供商] [${this.name}]`);
+        this.transportTimeoutMs = resolveProviderTransportTimeoutMs(config);
 
-        if (isNotEmpty(this.config.proxy)) {
-            this.fetch = (async (input: any, init: any) => {
+        const baseFetch = (async (input: any, init: any = {}) => {
+            if (isNotEmpty(this.config.proxy)) {
                 this.logger.debug("使用已配置的模型代理");
-                init = { ...init, dispatcher: new ProxyAgent(this.config.proxy!) };
-                return ufetch(input as any, init as any);
-            }) as unknown as typeof globalThis.fetch;
-        } else {
-            this.fetch = ufetch as unknown as typeof globalThis.fetch;
-        }
+            }
+            const nextInit = init?.dispatcher ? init : { ...init, dispatcher: this.getDispatcher() };
+            return ufetch(input as any, nextInit as any);
+        }) as unknown as typeof globalThis.fetch;
 
-        this.fetch = createNativeFetch(config, observeModelReportTransport(this.fetch));
+        this.fetch = createNativeFetch(config, observeModelReportTransport(baseFetch));
 
         // this.logger.info(`[初始化] 🔌 提供商实例已创建`);
+    }
+
+    private getDispatcher(): Dispatcher {
+        if (!this.dispatcher) {
+            const timeoutOptions = {
+                headersTimeout: this.transportTimeoutMs,
+                bodyTimeout: this.transportTimeoutMs,
+            };
+            this.dispatcher = isNotEmpty(this.config.proxy) ? new ProxyAgent({ uri: this.config.proxy!, ...timeoutOptions }) : new Agent(timeoutOptions);
+        }
+        return this.dispatcher;
+    }
+
+    public async dispose(): Promise<void> {
+        const dispatcher = this.dispatcher;
+        this.dispatcher = undefined;
+        if (dispatcher) {
+            await dispatcher.close().catch(() => {});
+        }
     }
 
     /**

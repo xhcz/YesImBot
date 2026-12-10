@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import { ChatModel } from "../src/model/chat-model";
 import { ModelAbility } from "../src/model/config";
+import { ProviderInstance, resolveProviderTransportTimeoutMs } from "../src/model/provider-instance";
 import { ChatModelSwitcher } from "../src/model/service";
 import { AppError, ErrorDefinitions } from "../src/shared/errors";
 import { loggingStub, stubCtx } from "./helpers/yesimbot";
@@ -140,4 +141,63 @@ it("keeps the streaming total timeout after receiving content", async () => {
         expect(failure.code).toBe(ErrorDefinitions.LLM.TIMEOUT.code);
         expect((failure.cause as Error).message).toContain("Request timed out");
     }
+});
+
+it("scales undici transport timeouts above 300s to honor long firstTokenTimeout and totalTimeout policies", () => {
+    expect(
+        resolveProviderTransportTimeoutMs({
+            name: "short",
+            type: "OpenAI",
+            apiKey: "k",
+            models: [{ modelId: "m1", abilities: [ModelAbility.Chat], timeoutPolicy: { firstTokenTimeout: 15, totalTimeout: 60 } }],
+        } as any),
+    ).toBe(300_000);
+
+    expect(
+        resolveProviderTransportTimeoutMs({
+            name: "long-reasoning",
+            type: "OpenAI",
+            apiKey: "k",
+            models: [{ modelId: "m1", abilities: [ModelAbility.Chat], timeoutPolicy: { firstTokenTimeout: 360, totalTimeout: 480 } }],
+        } as any),
+    ).toBe(510_000);
+});
+
+it("reuses a single undici dispatcher per ProviderInstance and closes it on dispose", async () => {
+    const logger: any = { debug() {}, info() {}, warn() {}, error() {}, success() {} };
+    const client: any = { chat: () => ({}), embed: () => ({}) };
+    const direct = new ProviderInstance(
+        { yesimbot: {} } as any,
+        {
+            name: "direct",
+            type: "OpenAI",
+            apiKey: "k",
+            models: [{ modelId: "m1", abilities: [ModelAbility.Chat], timeoutPolicy: { firstTokenTimeout: 360, totalTimeout: 480 } }],
+        } as any,
+        client,
+        loggingStub(logger),
+    );
+    const d1 = (direct as any).getDispatcher();
+    const d2 = (direct as any).getDispatcher();
+    expect(d1).toBe(d2);
+    await direct.dispose();
+    expect((direct as any).dispatcher).toBeUndefined();
+
+    const proxied = new ProviderInstance(
+        { yesimbot: {} } as any,
+        {
+            name: "proxied",
+            type: "OpenAI",
+            apiKey: "k",
+            proxy: "http://127.0.0.1:7890",
+            models: [{ modelId: "m1", abilities: [ModelAbility.Chat], timeoutPolicy: { firstTokenTimeout: 360, totalTimeout: 480 } }],
+        } as any,
+        client,
+        loggingStub(logger),
+    );
+    const p1 = (proxied as any).getDispatcher();
+    const p2 = (proxied as any).getDispatcher();
+    expect(p1).toBe(p2);
+    await proxied.dispose();
+    expect((proxied as any).dispatcher).toBeUndefined();
 });
