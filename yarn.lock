@@ -3534,6 +3534,22 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@yesimbot/koishi-plugin-chatgpt@workspace:packages/chatgpt":
+  version: 0.0.0-use.local
+  resolution: "@yesimbot/koishi-plugin-chatgpt@workspace:packages/chatgpt"
+  dependencies:
+    "@koishijs/client": "npm:^5.30.11"
+    "@koishijs/plugin-console": "npm:^5.30.4"
+    eventsource-parser: "npm:^3.0.8"
+    jose: "npm:^6.1.3"
+    koishi: "npm:^4.18.7"
+    koishi-plugin-yesimbot: "npm:^3.0.2"
+  peerDependencies:
+    koishi: ^4.18.7
+    koishi-plugin-yesimbot: ^3.0.4
+  languageName: unknown
+  linkType: soft
+
 "@yesimbot/koishi-plugin-code-executor@workspace:packages/code-executor":
   version: 0.0.0-use.local
   resolution: "@yesimbot/koishi-plugin-code-executor@workspace:packages/code-executor"

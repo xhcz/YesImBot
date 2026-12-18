@@ -271,6 +271,7 @@ const dynamicContextSchema = Schema.object({
     .description("缓存友好的动态上下文管理");
 
 const PROVIDERS = {
+    External: { baseURL: "https://external.invalid/v1/", link: "" },
     TypeSafe: { baseURL: "https://api.typesafe.ai/v1/", link: "https://typesafe.ai/" },
     OpenAI: { baseURL: "https://api.openai.com/v1/", link: "https://platform.openai.com/account/api-keys" },
     "OpenAI Compatible": { baseURL: "https://api.openai.com/v1/", link: "https://platform.openai.com/account/api-keys" },
@@ -370,12 +371,37 @@ export const ProviderConfigSchema: Schema<ProviderConfig> = Schema.intersect([
     }).hidden(),
     Schema.object({
         name: Schema.string().required().description("提供商名称"),
-        type: Schema.union(PROVIDER_TYPES.map((type) => Schema.const(type).description(type === "Fatherless AI" ? "Featherless AI（旧配置名称）" : type)))
+        type: Schema.union(
+            PROVIDER_TYPES.map((type) =>
+                Schema.const(type).description(
+                    type === "External" ? "外部插件（按提供商名称绑定）" : type === "Fatherless AI" ? "Featherless AI（旧配置名称）" : type,
+                ),
+            ),
+        )
             .default(DEFAULT_PROVIDER_TYPE)
             .description("提供商类型"),
     }),
     Schema.union(
         PROVIDER_TYPES.map((type) => {
+            if (type === "External")
+                return Schema.object({
+                    type: Schema.const(type).required(),
+                    apiKey: Schema.string().default("").hidden(),
+                    models: Schema.array(
+                        Schema.object({
+                            ...ModelConfigSchema.dict!,
+                            modelId: Schema.dynamic("modelService.externalModel").required().description("选择该插件提供的模型，离线时可手填 ID"),
+                            abilities: Schema.array(Schema.union([ModelAbility.Chat, ModelAbility.Vision, ModelAbility.FunctionCalling]))
+                                .role("checkbox")
+                                .default([ModelAbility.Chat])
+                                .description("仅勾选扩展支持的能力"),
+                            disableNativeToolCalling: Schema.boolean().default(true).description("使用 JSON 动作，关闭前需确认插件支持原生工具"),
+                            parameters: Schema.any().hidden(),
+                        }),
+                    )
+                        .required()
+                        .description("提供商名称须与扩展中的名称一致。仅保存选中的模型，授权由扩展管理。"),
+                });
             return Schema.object({
                 // Provider type determines the wire protocol; compatible gateways use OpenAI Compatible.
                 type: type === DEFAULT_PROVIDER_TYPE ? Schema.const(type) : Schema.const(type).required(),
@@ -410,7 +436,7 @@ export const ProviderConfigSchema: Schema<ProviderConfig> = Schema.intersect([
     ),
 ])
     .collapse()
-    .description("提供商配置");
+    .description("提供商配置") as Schema<ProviderConfig>;
 
 export interface ModelServiceConfig {
     dynamicContext?: DynamicContextConfig;

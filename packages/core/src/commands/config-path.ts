@@ -8,6 +8,7 @@ type Node = { schemas: Schema[]; value: unknown };
 const blockedKeys = new Set(["__proto__", "prototype", "constructor"]);
 const modelReference = Schema.object({ providerName: Schema.string().required(), modelId: Schema.string().required() });
 const dynamicFallbacks: Record<string, Schema> = {
+    "modelService.externalModel": Schema.string().required(),
     "modelService.selectableModels": modelReference,
     "modelService.dynamicContextModels": modelReference,
     "modelService.evaluationModels": modelReference,

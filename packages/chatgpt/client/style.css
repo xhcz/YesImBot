@@ -1,0 +1,34 @@
+.yib-chatgpt {
+    max-width: 850px;
+    margin: auto;
+    padding: 1.5rem;
+    color: var(--k-text-normal);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+.yib-chatgpt button,
+.yib-chatgpt .model {
+    background: var(--k-card-bg);
+    border: 1px solid var(--k-color-divider);
+    color: inherit;
+    border-radius: 6px;
+    padding: 8px 14px;
+    margin: 4px 8px 4px 0;
+}
+.yib-chatgpt button {
+    cursor: pointer;
+}
+.yib-chatgpt button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.yib-chatgpt button:hover,
+.yib-chatgpt a {
+    color: var(--k-color-primary);
+}
+.yib-chatgpt .model {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+}

@@ -1,0 +1,43 @@
+{
+  "name": "@yesimbot/koishi-plugin-chatgpt",
+  "version": "0.1.0",
+  "description": "ChatGPT plan provider for YesImBot",
+  "keywords": [
+    "koishi",
+    "plugin",
+    "yesimbot"
+  ],
+  "license": "MIT",
+  "files": [
+    "lib",
+    "dist",
+    "README.md"
+  ],
+  "main": "lib/index.js",
+  "typings": "lib/index.d.ts",
+  "dependencies": {
+    "eventsource-parser": "^3.0.8",
+    "jose": "^6.1.3"
+  },
+  "devDependencies": {
+    "@koishijs/client": "^5.30.11",
+    "@koishijs/plugin-console": "^5.30.4",
+    "koishi": "^4.18.7",
+    "koishi-plugin-yesimbot": "^3.0.2"
+  },
+  "peerDependencies": {
+    "koishi": "^4.18.7",
+    "koishi-plugin-yesimbot": "^3.0.4"
+  },
+  "koishi": {
+    "description": {
+      "zh": "通过 ChatGPT 订阅为 YesImBot 提供对话模型"
+    },
+    "service": {
+      "required": [
+        "yesimbot",
+        "console"
+      ]
+    }
+  }
+}

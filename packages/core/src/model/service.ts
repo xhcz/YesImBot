@@ -24,6 +24,7 @@ import {
 import { ContextLimitResult } from "./context-limit";
 import { IEmbedModel } from "./embed-model";
 import { EvaluationModel } from "./evaluation-model";
+import { ExternalChatRegistry, type ExternalChatProvider } from "./external";
 import { ProviderFactoryRegistry } from "./factories";
 import { sanitizeCrossProtocolToolHistory } from "./native/shared";
 import { ProviderInstance } from "./provider-instance";
@@ -118,6 +119,29 @@ class CircuitBreaker {
 }
 
 export class ModelService extends YesImBotService<Config> {
+    private readonly external = new ExternalChatRegistry();
+    public registerExternalProvider(name: string, provider: ExternalChatProvider) {
+        const remove = this.external.register(name, provider);
+        try {
+            this.refreshExternalModels();
+        } catch (error) {
+            remove();
+            throw error;
+        }
+        return () => {
+            remove();
+            this.refreshExternalModels();
+        };
+    }
+    public refreshExternalModels() {
+        const choices = this.external.catalog().map(({ name, id }) => Schema.const(id).description(name + " / " + id));
+        const key = "modelService.externalModel";
+        const signature = JSON.stringify(choices);
+        if (this.externalSignature === signature) return;
+        this.externalSignature = signature;
+        this.ctx.schema.set(key, Schema.union([...choices, Schema.string().description("手动填写模型 ID")]));
+    }
+    private externalSignature?: string;
     private readonly providerInstances = new Map<string, ProviderInstance>();
     private readonly chatGroupSwitchers = new Map<string, ChatModelSwitcher>();
     private readonly chatModelSwitchers = new Map<string, { model: IChatModel; switcher: ChatModelSwitcher }>();
@@ -141,6 +165,7 @@ export class ModelService extends YesImBotService<Config> {
         this.logger = logging.getLogger("[模型服务]");
 
         try {
+            this.refreshExternalModels();
             this.validateConfig();
             this.initializeProviders();
             this.registerSchemas();
@@ -164,7 +189,15 @@ export class ModelService extends YesImBotService<Config> {
 
             try {
                 const client = factory.createClient(providerConfig);
-                const instance = new ProviderInstance(this.ctx, providerConfig, client, this.logging, this.usageOwner, this.config.dynamicContext);
+                const instance = new ProviderInstance(
+                    this.ctx,
+                    providerConfig,
+                    client,
+                    this.logging,
+                    this.usageOwner,
+                    this.config.dynamicContext,
+                    this.external,
+                );
                 this.providerInstances.set(instance.name, instance);
                 totalModels += providerConfig.models.length;
                 this.logger.debug(`提供商就绪 · ${providerId} · ${providerConfig.models.length} 个模型`);
