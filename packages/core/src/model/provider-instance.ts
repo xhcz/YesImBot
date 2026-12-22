@@ -10,7 +10,6 @@ import { ContextLimitResult, contextMetadataURL, parseContextLimit, readContextL
 import { observeModelReportTransport } from "./conversation-capture";
 import { EmbedModel, IEmbedModel } from "./embed-model";
 import { EvaluationModel } from "./evaluation-model";
-import type { ExternalChatRegistry } from "./external";
 import { IProviderClient } from "./factories";
 import { createNativeFetch } from "./native-fetch";
 import { experimentalTransport } from "./native/experimental";
@@ -33,16 +32,10 @@ export class ProviderInstance {
         private readonly logging: LoggerService,
         private readonly usageOwner?: UsageOwner,
         private readonly dynamicContext?: DynamicContextConfig,
-        external?: ExternalChatRegistry,
     ) {
         this.name = config.name;
         this.logger = logging.getLogger(`[提供商] [${this.name}]`);
 
-        if (config.type === "External") {
-            if (!external) throw new Error("缺少外部模型注册服务");
-            this.fetch = observeModelReportTransport(external.transport(config.name));
-            return;
-        }
         if (isNotEmpty(this.config.proxy)) {
             this.fetch = (async (input: any, init: any) => {
                 this.logger.debug("使用已配置的模型代理");
@@ -99,7 +92,6 @@ export class ProviderInstance {
         const gemini = selected && this.config.type === "Google Gemini";
         const finalModelConfig: ModelConfig = {
             ...modelConfig,
-            ...(this.config.type === "External" && !modelConfig.abilities.includes(ModelAbility.FunctionCalling) ? { disableNativeToolCalling: true } : {}),
             deferredTools: selected && this.config.type === "DeepSeek" ? policy.deepseek?.deferredTools : undefined,
             interactionUpdates: gemini,
             continuationInstruction: gemini ? policy.gemini?.continuationInstruction : undefined,

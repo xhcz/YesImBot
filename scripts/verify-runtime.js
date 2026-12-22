@@ -26,14 +26,7 @@ for (const name of ["registerHistoryResetParticipant", "prepareHistoryReset"]) {
 }
 const memory = repoRequire("@koishijs/plugin-database-memory");
 const errors = [];
-let manage;
 class Console extends Service {
-    addListener(event, handler, options) {
-        if (event === "yesimbot-chatgpt/manage") {
-            assert.equal(options.authority, 4);
-            manage = handler;
-        }
-    }
     constructor(ctx) {
         super(ctx, "console", true);
     }
@@ -225,23 +218,6 @@ async function verifyHistoryResetRuntime(sharedMemory) {
         await new Promise((r) => setTimeout(r, 1250));
         assert.deepEqual(errors, []);
         console.log("Built core booted with actual Koishi and in-memory database");
-        if (process.env.YESIMBOT_SMOKE_ROOT) {
-            const chatgpt = repoRequire("@yesimbot/koishi-plugin-chatgpt");
-            for (let i = 0; i < 2; i++) {
-                manage = undefined;
-                const extension = ctx.plugin(chatgpt, { syncMinutes: 0 });
-                const until = Date.now() + 3000;
-                while (!manage && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
-                assert.equal(typeof manage, "function", "ChatGPT did not register a console listener");
-                await assert.rejects(manage.call({}, "status"), /管理员/);
-                const view = await manage.call({ auth: { authority: 4, expiredAt: Date.now() + 60000 } }, "status");
-                assert.equal(view.connected, false);
-                assert.deepEqual(view.models, []);
-                await extension.dispose();
-            }
-            console.log("Verified ChatGPT plugin registration, access control and reload");
-        }
-
         const agent = ctx.yesimbot.agent;
         const tools = ctx.yesimbot.tool;
         let ready, release;

@@ -345,7 +345,6 @@ class FactoryRegistry {
 
     private registerDefaults(): void {
         this.register("TypeSafe", new TypeSafeFactory());
-        this.register("External", { createClient: () => ({ chat: createOpenAI("external", "https://external.invalid/v1/").chat }) });
         this.register("OpenAI", new OpenAIFactory());
         this.register("OpenAI Compatible", new OpenAIFactory());
         this.register("Ollama", new OllamaFactory());

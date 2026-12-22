@@ -57,10 +57,6 @@ try {
             assert.ok(file.startsWith(packaged + path.sep), `Export leaves package: ${target}`);
             assert.ok((await stat(file)).isFile(), `Missing entry: ${target}`);
         }
-        if (manifest.name === "@yesimbot/koishi-plugin-chatgpt") {
-            await access(path.join(packaged, "dist/index.js"));
-            await access(path.join(packaged, "dist/index.css"));
-        }
         if (manifest.name === "koishi-plugin-yesimbot") {
             await access(path.join(packaged, "resources/prompts/memgpt_v2_chat.txt"));
             await access(path.join(packaged, "dist/index.js"));
@@ -91,7 +87,7 @@ try {
     assert.deepEqual([...verified].sort(), expected.sort(), "A publishable workspace has no verified artifact");
     execFileSync(process.execPath, [path.join(root, "scripts/verify-runtime.js")], {
         cwd: temporary,
-        env: { ...process.env, HOME: temporary, YESIMBOT_SMOKE_ROOT: temporary },
+        env: { ...process.env, YESIMBOT_SMOKE_ROOT: temporary },
         timeout: 30_000,
         stdio: "inherit",
     });
